@@ -1,0 +1,456 @@
+{
+  "name": "My workflow 2",
+  "nodes": [
+    {
+      "parameters": {
+        "sendTo": "={{ $json[\"body\"][\"billing\"][\"email\"] }}",
+        "subject": "=Xác nhận đơn hàng #{{ $json[\"body\"][\"id\"] }} từ Cubi Store",
+        "message": "=<h2>Cảm ơn bạn đã đặt hàng tại Cubi Store!</h2>\n<p>Đơn hàng #{{ $json[\"body\"][\"id\"] }} của bạn đã được xác nhận.</p>\n<p><b>Tổng tiền:</b> {{ $json[\"body\"][\"total\"] }} VND</p>\n<p>Chúng tôi sẽ thông báo khi đơn hàng được gửi đi.</p>",
+        "options": {
+          "senderName": "Cubi Store"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -1184,
+        224
+      ],
+      "id": "e4e4b420-f67f-4bd4-bd20-1b5f783baa2f",
+      "name": "Send a message",
+      "webhookId": "b9596bd9-9c52-4816-b4fd-e3970a9f06ab",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gSpVSupXafIj34YC",
+          "name": "Gmail account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 1,
+        "unit": "minutes"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -976,
+        224
+      ],
+      "id": "079e1d08-0372-4022-8ee8-bb0f3c92bb4f",
+      "name": "Wait",
+      "webhookId": "ffc0e020-59cd-477f-9562-35afc7dea956"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://app-van-chuyen.cubi.io.vn/api/n8n/receive-order",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"wp_id\": \"{{ $('Webhook').first().json.body.id }}\",\n  \"ten_khach\": \"{{ $('Webhook').first().json.body.billing.first_name }} {{ $('Webhook').first().json.body.billing.last_name }}\",\n  \"email\": \"{{ $('Webhook').first().json.body.billing.email }}\",\n  \"dia_chi\": \"{{ $('Webhook').first().json.body.billing.address_1 }} - {{ $('Webhook').first().json.body.billing.city }}\",\n  \"tong_tien\": \"{{ $('Webhook').first().json.body.total }}\",\n  \"ghi_chu\": \"{{ $('Webhook').first().json.body.customer_note }}\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -768,
+        224
+      ],
+      "id": "c6abda15-4d0d-4dcd-86a1-902b326d37d9",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "6iYhYfHxksQR6bmh",
+          "name": "Header Auth account"
+        },
+        "httpCustomAuth": {
+          "id": "Cx7zA1M1eIi9DUnl",
+          "name": "Custom Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Cấu hình số ngày tối đa\nconst maxTransitDays = 5; \nconst currentDate = new Date();\n\nfor (const item of items) {\n  // 1. LẤY DỮ LIỆU TỪ API BACKEND CỦA BẠN\n  // API trả về: { success: true, data: { delivery_status:... }, date_created_woocommerce: ... }\n  const apiResponse = item.json; \n  \n  // Lấy status (đã được backend chuẩn hóa thành 'In Transit', 'Delivered'...)\n  const deliveryStatus = apiResponse.data.delivery_status || 'Unknown';\n  \n  // 2. LẤY NGÀY TẠO ĐƠN (Lấy trực tiếp từ API backend luôn, không cần gọi Webhook nữa)\n  const orderCreatedDate = new Date(apiResponse.date_created_woocommerce);\n\n  // Tính số ngày\n  const diffTime = Math.abs(currentDate - orderCreatedDate);\n  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));\n\n  // Lấy ID đơn hàng (để hiển thị thông báo)\n  // Vì ID nằm trên URL request trước đó, ta lấy lại từ Webhook cho chắc ăn để hiển thị\n  let orderId = 'Unknown';\n  try { orderId = $('Webhook').first().json.body.id; } catch(e) {}\n\n  // --- LOGIC PHÂN LOẠI CHO SWITCH ---\n  \n  // Case 1: Giao thành công\n  if (deliveryStatus === 'Delivered') {\n    item.json.alert_type = 'DELIVERED';\n    item.json.message = `✅ Đơn hàng #${orderId} đã giao thành công!`;\n  } \n  \n  // Case 2: Lỗi (Failed) hoặc Kẹt hàng\n  else if (deliveryStatus === 'Failed' || (deliveryStatus === 'In Transit' && diffDays > maxTransitDays)) {\n    item.json.alert_type = 'CRITICAL';\n    if (deliveryStatus === 'Failed') {\n        item.json.message = `⛔ Đơn #${orderId} đã bị HỦY hoặc giao thất bại.`;\n    } else {\n        item.json.message = `⚠️ Đơn #${orderId} bị kẹt quá ${maxTransitDays} ngày (Hiện tại: ${diffDays} ngày).`;\n    }\n  }\n  \n  // Case 3: Đang giao bình thường\n  else {\n    item.json.alert_type = 'OK'; // Hoặc 'Pending' tùy logic bạn muốn\n    item.json.message = `Đơn #${orderId} đang vận chuyển (Ngày ${diffDays}).`;\n  }\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -384,
+        224
+      ],
+      "id": "c3886feb-b88a-45c9-b9e9-0e3d61e3807c",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "amount": 30
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        0
+      ],
+      "id": "b8100c39-7560-424a-b448-402d942534c2",
+      "name": "Wait1",
+      "webhookId": "0532b1fa-2f3d-446c-b2bf-86d23d706f38"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Webhook').first().json.body.billing.email }}",
+        "subject": "=Cảm ơn bạn đã mua hàng! Hãy chia sẻ trải nghiệm của bạn về Đơn hàng #{{ $('Webhook').first().json.body.id }}",
+        "message": "=<p>Đơn hàng #{{ $('Webhook').first().json.body.id }} được giao thanh cong. Chúng tôi rất mong nhận được phản hồi của bạn để cải thiện chất lượng sản phẩm và dịch vụ.</p>\n\n<p>Việc đánh giá của bạn chỉ mất 1 phút!</p>\n<a href=\"https://www.facebook.com/otrungkhanhbi?mibextid=wwXIfr&mibextid=wwXIfr\n\" \n   style=\"[style CSS]\">ĐÁNH GIÁ TRÊN FACEBOOK</a>",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        352,
+        -16
+      ],
+      "id": "5e08051a-cfc0-4aca-bc23-a6c8af49855d",
+      "name": "Send a message1",
+      "webhookId": "7fc11f7e-c32e-4c6d-81a8-f8ce13c1d27b",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gSpVSupXafIj34YC",
+          "name": "Gmail account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "dotrungkhanhhoang@gmail.com",
+        "subject": "=CẢNH BÁO: Vấn đề đơn hàng ",
+        "message": "Don hang dang bi truc trac",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        288,
+        224
+      ],
+      "id": "46a63f9f-fd10-4029-8da1-e729a5b0c461",
+      "name": "Send a message2",
+      "webhookId": "bf2e5d1b-02ad-46f6-9308-0a025bef92e6",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gSpVSupXafIj34YC",
+          "name": "Gmail account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json[\"alert_type\"]}}",
+                    "rightValue": "DELIVERED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "27586cc1-3558-4df2-95f6-0188cb6754fe"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "fc692713-d30f-4418-9565-d9131219fd07",
+                    "leftValue": "={{$json[\"alert_type\"]}}",
+                    "rightValue": "CRITICAL",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b5cdb1a5-0c1a-4df3-851e-71f5907314f6",
+                    "leftValue": "={{$json[\"alert_type\"]}}",
+                    "rightValue": "OK",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.3,
+      "position": [
+        -176,
+        208
+      ],
+      "id": "c30a300d-56d8-498e-befd-9dfd1c8a4b16",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "amount": 30
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        16,
+        416
+      ],
+      "id": "cf0d4603-31bc-4639-ad72-a75b9ccc0796",
+      "name": "Wait2",
+      "webhookId": "6b39b4ac-c9d8-4b45-9e11-4ac0c2b04c88"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        240,
+        416
+      ],
+      "id": "db03f21c-88c2-4f74-a525-63a9ccb5b4d6",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        480,
+        464
+      ],
+      "id": "6e82930c-164d-4701-a958-6bf0fb3db541",
+      "name": "No Operation, do nothing"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "don-hang-moi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1392,
+        224
+      ],
+      "id": "cf80bfc3-ff1e-4a7e-b506-f7d33bac46d3",
+      "name": "Webhook",
+      "webhookId": "cd9ea340-61de-48a3-b244-8a96101e891d"
+    },
+    {
+      "parameters": {
+        "url": "=https://app-van-chuyen.cubi.io.vn/api/n8n/check-status/{{ $('Webhook').first().json.body.id }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -560,
+        224
+      ],
+      "id": "9ae8a37f-ba3a-4186-8dcf-5e251e3b8ef1",
+      "name": "HTTP Request-trang thai don hang"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Send a message": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request-trang thai don hang",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait1": {
+      "main": [
+        [
+          {
+            "node": "Send a message1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Wait1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a message2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait2": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "No Operation, do nothing",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No Operation, do nothing": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request-trang thai don hang",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request-trang thai don hang": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "c015dea1-95d3-444f-936c-14692b12012a",
+  "meta": {
+    "instanceId": "b03644aa80f1687cb8dbef06bcf72f70b93e3e079fb55a41887699394fd3b5ea"
+  },
+  "id": "1LGDzCTearHLtlYg",
+  "tags": []
+}
